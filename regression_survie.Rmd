@@ -1,0 +1,326 @@
+---
+title: ''
+output:
+  pdf_document:
+    keep_tex: true
+date: "`r Sys.Date()`"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE)
+```
+
+```{r chargement des packages, message=FALSE, warning=FALSE}
+library(ggplot2) # Pour la visualisation des plots
+library(tidyverse)  # Pour la manipilation et le nettoyage de données
+library(survival)  # Pour  faire des analyses de survie
+library(survminer)  # Pour visualiser les courbes de survie
+library(rstanarm)   # Pour faire de l'analyse bayésienne de survie
+library(knitr)       # Rendre les tableaux plus présentables
+library(kableExtra)
+library(skimr)
+library(gridExtra)
+library(corrplot)
+library(coxme)
+library(gtsummary)
+library(survcompare)
+options(mc.cores = parallel::detectCores())
+```
+
+Pour mettre en application notre etude, nous avons utilisé le jeu de données `lung` du package `survival`. Il est issu d'une étude du **North Central Cancer Treatment Group** qui a suivi 228 patients atteints de cancer pulmonaire à un stade avancé. L'objectif principal de leur étude était d'étudier la relation entre les variables cliniques et les résultats de survie.
+
+\begin{center}
+\begin{tabular}{|c|l|l|}
+\hline
+\textbf{Variable} & \textbf{Description} & \textbf{Modalités/Unités} \\ \hline
+\texttt{inst} & Code du centre participant. & Code numérique \\ \hline
+\texttt{time} & Temps de survie (depuis le début de l'étude jusqu'à l'événement ou la censure). & Jours \\ \hline
+\texttt{status} & Statut de survie à la fin de l'étude. & 1 = censuré (vivant ou perdu de vue), 2 = décédé. \\ \hline
+\texttt{age} & Âge des patients. & Années \\ \hline
+\texttt{sex} & Sexe des patients. & 1 = Homme, 2 = Femme \\ \hline
+\texttt{ph.ecog} & Score de performance physique ECOG (Eastern Cooperative Oncology Group). & 0 = Actif, 1 = Limitation physique légère, 2 = Limitation sévère, 3 = Confiné au lit/fauteuil \\ \hline
+\texttt{ph.karno} & Score de performance physique Karnofsky (évalué par le médecin). & Score de 0 à 100 \\ \hline
+\texttt{pat.karno} & Score de performance physique Karnofsky (évalué par le patient). & Score de 0 à 100 \\ \hline
+\texttt{meal.cal} & Apport calorique moyen par repas. & Calories par jour \\ \hline
+\texttt{wt.loss} & Perte de poids au cours des 6 derniers mois. & Livres (pounds) \\ \hline
+\end{tabular}
+\end{center}
+
+Le score de Karnofsky varie de 0 % à 100 %
+
+\begin{enumerate}
+    \item \textbf{100 \% :} Le patient est en parfaite santé, sans plainte ni signe de maladie. Il est capable de mener une vie normale sans restrictions.
+
+    \item \textbf{90 \% :} Le patient est capable de mener une activité normale, mais présente des symptômes mineurs.
+
+    \item \textbf{80 \% :} Le patient a des difficultés à mener une activité normale, mais est encore capable de se prendre en charge.
+
+    \item \textbf{70 \% :} Le patient est incapable de mener une activité normale ou de travailler, mais est capable de se prendre en charge.
+
+    \item \textbf{60 \% :} Le patient a besoin d'une assistance occasionnelle, mais est capable de répondre à la plupart de ses besoins personnels.
+
+    \item \textbf{50 \% :} Le patient a besoin d'une assistance considérable et de soins médicaux fréquents.
+
+    \item \textbf{40 \% :} Le patient est handicapé et nécessite des soins et une assistance spécifiques.
+
+    \item \textbf{30 \% :} Le patient est gravement handicapé et nécessite une hospitalisation, bien que la mort ne soit pas imminente.
+
+    \item \textbf{20 \% :} Le patient est très malade et nécessite des soins de soutien actifs.
+
+    \item \textbf{10 \% :} Le patient est mourant, avec une évolution fatale rapide.
+
+    \item \textbf{0 \% :} Décès.
+\end{enumerate}
+
+```{r}
+base <- lung
+base <- base %>% 
+            mutate(sex=factor(sex, levels=c(1,2), labels=c("M", "F")),
+                   had_event=factor(ifelse(status==1, 0, 1))) # 1 pour oui et 0  non 
+
+```
+
+
+```{r}
+base_stat <- skim(base)[c(4,6:11),c("skim_variable","numeric.p0","numeric.p100","numeric.mean", "numeric.sd", "numeric.p25", "numeric.p50", "numeric.p75")]
+
+tabstat_names <- c("Variables","Min","Max","Moyenne","Ecart type", "Quartile 1","Mediane","Quartile 3")
+names(base_stat) <- tabstat_names
+base_stat <- base_stat%>%mutate(across(where(is.numeric),round,2))
+kable(base_stat,caption = "Quelques statistiques")%>%
+  kable_styling(latex_options = c("striped","scale_down","repeat_header"))%>%
+  column_spec(1, bold = T,width = "3cm", latex_valign = "m") %>%
+  row_spec(0, bold = T, color = "white", background = "black")
+
+```
+La statistique descriptive de cette base de données révèle que l'age des patients varie de 39 à 82 ans. Et donc, il s'agit d'une étude sur les adultes.Le temps de survie médian est de 268 jours, avec une grande variabilité (de 5 à 1022 jours), reflétant des différences significatives dans l'évolution de la maladie. L'âge médian des patients est de 64 ans, avec une distribution relativement symétrique. Les scores de performance, tels que le score ECOG (médiane = 1) et le score de Karnofsky évalué par le médecin (médiane = 80), indiquent que la majorité des patients conservent une capacité fonctionnelle modérément bonne. Cependant, la perte de poids médiane est de 7 livres, avec des variations importantes allant d'un gain de poids à une perte de 68 livres, suggérant des impacts divers de la maladie sur l'état nutritionnel. L'apport calorique quotidien médian est de 975 calories, mais avec une dispersion élevée, soulignant des différences marquées dans les habitudes alimentaires.
+
+```{r fig.width=9, fig.height=5.5}
+tmp = base %>% 
+        select(had_event, age, meal.cal, pat.karno, ph.karno, time, wt.loss) %>% 
+        pivot_longer(-one_of("had_event")) %>%
+        mutate(had_event=ifelse(had_event==0,"Censored", "Died"))
+ggplot(tmp, aes(x=value)) + 
+  geom_density(aes(color=had_event), linewidth=0.7) + 
+  facet_wrap(. ~ name, scales="free", ncol=3) +
+  labs(x="Valeur", y="Densité") +
+  theme_minimal(base_size=12) +
+  theme(legend.title = element_blank(),
+        legend.position = "top",
+        panel.spacing = unit(1, "lines"))
+```
+
+```{r fig.width=8.5, fig.height=3.6}
+x <- base %>%
+  select(ph.ecog, sex, had_event) %>%
+  mutate(ph.ecog = factor(ph.ecog, 
+                          levels = c(0, 1, 2, 3, 4), 
+                          labels = c("0-asymptomatic", "1-symptomatic", "2-in bed <50%", "3-in bed >50%", "4-bedbound")), had_event=factor(had_event,
+                                                                                                                                           levels=c(0,1),
+                                                                                                                                           labels=c("Censured","Died"))) %>%
+  pivot_longer(cols = c(ph.ecog, sex, had_event), names_to = "variable", values_to = "value")
+ggplot(x, aes(y = value, fill = value)) +
+  geom_bar() +
+  facet_wrap(~ variable, scales = "free", ncol = 3) +  
+  labs(x = "Nombre d'observations", y = "", fill = "Catégories") +
+  theme_minimal(base_size = 12) +
+  theme(legend.position = "none", panel.spacing = unit(1.5, "lines"))
+```
+
+
+```{r fig.width=10, fig.height=4.2}
+survival_time_plot <- ggplot(base, aes(x = sex, y = time, fill = sex)) +
+  geom_boxplot() +
+  labs(title = "Temps de survie par sexe",
+       x = "Sexe", y = "Temps de survie (jours)") +
+  theme_minimal(base_size = 12) +
+  scale_fill_brewer(palette = "Set2") +
+  theme(legend.position = "none")
+
+status_plot <- ggplot(base, aes(x = sex, fill = factor(had_event, levels = c(0,1),
+                                                       labels = c("Censured","Died")))) +
+  geom_bar(position = "dodge", color = "black", alpha = 0.7) +
+  labs(title = "Statut selon le sexe", x = "Sexe", y = "Effectif", fill = "") +
+  theme_minimal(base_size = 12) +
+  scale_fill_brewer(palette = "Set2") +
+  theme(legend.position = "bottom")
+
+inst_time_plot <- ggplot(filter(base, !is.na(inst)), aes(x = factor(inst), y = time)) +
+  geom_boxplot(fill = "grey85") +
+  labs(title = "Temps de survie par institution",
+       x = "Institution", y = "Temps de survie (jours)") +
+  theme_minimal(base_size = 12)
+
+grid.arrange(survival_time_plot, status_plot, inst_time_plot,
+             ncol = 3, widths = c(1, 1, 1.7))
+```
+Plus de 150 des patients sont décédés avant la fin de l'étude et aussi l'ECOG de la majorité des patients montraient un état physique modéré. De plus, les patients qui ont subit l'évènement décès avant la fin de l'étude sont majoritairement de sexe Masculin.Par ailleurs, le boxplot du temps de survie suivant le sexe montre que les patients de sexe Féminin survivent plus longtemps que les patients mascuins. Ce qui laisse suggerer un effet du sexe sur la survie au cancer.Aussi une variation du temps de survie selon la clinique
+
+```{r fig.width=7, fig.height=6.2}
+#Matrice de corrélation
+base_num <- base%>%
+  na.omit()%>%
+  select(c( "time", "age", "ph.karno", "pat.karno", "meal.cal", "wt.loss","ph.ecog"))
+cor_matrice <- cor(base_num)
+corrplot(cor_matrice, type="upper", method="color", addCoef.col = "black",
+         tl.col = "black", tl.srt = 45, number.cex = 0.85)
+```
+La matrice de corrélation indique une relation négative entre le score de performance physique ECOG et le score de karnosfky evalué par le docteur ou le patient. Donc plus le score ECOG est élevé, plus faible est le score de karnosfky évalué par le médécin ou le patient lui-même et inversement.
+Par ailleurs les score de performance de karnosfky évalué par le patient et le médécin évoluent dans le même sens. Ce qui signifie que les avis du patient et du médécin ne divergent pas en ce qui concerne la performance physique du patient.
+Aussi, de la matrice de corrélation, on remarque que plus l'âge des patients augmente, les scores de performance physique (Karnosfky) diminuent. ce qui est confirme les propos  de Frédéric Delavier.Son étude analyse en détail les différents facteurs qui influencent la performance sportive en fonction de l'âge. Elle met en évidence la courbe biphasique de la performance, avec un pic généralement atteint dans la jeunesse, suivi d'un déclin progressif suivant la temps.
+
+L'objectif de notre analyse est d'analyse le temps de survie au cancer pulmonaire des patients et aussi les facteurs qui affectent ce temps de survie
+Nous retenons comme variables pour l'analyse de survie, le temps de survie (time), le statut de décès ou censure (had_event), l'âge, le sexe, la perte de poids (wt.loss), l'apport calorifique (meal.ca) et le score de performance physique ECOG (ph.ecog). Le choix de ces variables est guidé par la corrélation et la statistique descriptive. Précédemment, on a observé une corrélation plus ou moins grande entre les scores de performance Ecog et les autres scores de performance physique. La seule variable ph.Ecog renseigne sur les autres variables de score de karnofky 
+
+Spécifiquement, nous allons procédons à une analyse fréquentiste du modèle de cox et ensuite une approche bayésienne de ce modèle et enfin fais une comparaison de ces modèles
+
+***Modèle de cox à effet aléatoire***
+```{r}
+base_model <- base%>%
+  select(inst,had_event,sex,ph.ecog,wt.loss,meal.cal,time,age)%>%
+  na.omit()%>%
+  mutate(had_event=if_else(had_event==1,1,0))
+
+#creation de l'objet survie
+surv_obj <- Surv(time = base_model$time,event=base_model$had_event, type = "right")
+
+cox_mixed <- coxme(surv_obj ~ sex + ph.ecog + age  + wt.loss + (1| inst), data = base_model)
+cox_mixed
+
+capture.output(summary(cox_mixed),file="cox_mixed.txt")
+```
+Nous avons une p_value = 0.00030708 < 0.05.Donc notre modèle est globalement significatif
+```{r}
+#Validation du modèle de cox aléatoire
+cox.zph_model <- cox.zph(cox_mixed)
+b <- print(cox.zph_model)%>%as.data.frame()
+kable(b,caption = "Test de proportionnalité")%>%
+  kable_styling(latex_options = c("striped","scale_down","repeat_header"))%>%
+  column_spec(1, bold = T,width = "3cm", latex_valign = "m") %>%
+  row_spec(0, bold = T, color = "white", background = "black")
+ggcoxzph(cox.zph_model, ggtheme = theme(
+))
+```
+Le graphique et le tableau ci dessus nous montrent qu'il y proportionalité des risques avec une p.value global de 0.28.
+
+```{r}
+random_effects <- ranef(cox_mixed)$inst
+qqnorm(random_effects)
+qqline(random_effects, col = "red")
+
+```
+```{r}
+v <- round(exp(ranef(cox_mixed)$inst),2)%>%as.data.frame()%>%rownames_to_column()
+names(v) <- c("Institution","exp(coef)")
+kable(t(v),caption = "Effet Institutions")%>%
+  kable_styling(latex_options = c("striped","scale_down","repeat_header"), full_width = F)%>%
+  column_spec(1, bold = T,width = "3cm", latex_valign = "m")
+```
+
+La normalité des effets aléatoires, la significativité globale du modèle et la proportionnalité du risque relative nous permettent de valider le modèle.
+
+## Effets aléatoires
+Ainsi,l'institution où les patients se font suivre influence la survie des patients.On peut affirmer au risque 5% de se tromper que les patients du 
+centre 1 par exemple ont un risque de décès de 16 % de plus que le risque moyen de decès et les patients du centre 16 ont un risque de déces de 18% de moins que le risque moyen. 
+
+## Effets fixes 
+Seuls le sexe et le score de performance physique ECOG ont un effet significatif. Toutes choses étant égales par ailleurs, les femmes ont 43% de chance de plus que les hommes de ne pas décéder du cancer de poumon. De plus une augmentation du score de performance physique Ecog entraine une augmentation du risque de décès de 76 %.
+
+
+
+
+```{r}
+# Kaplan-Meier Curves
+km_fit <- survfit(Surv(time, had_event) ~ sex, data = base_model)
+km_plot <- ggsurvplot(km_fit, 
+                     data = base_model,
+                     pval = TRUE,
+                     conf.int = TRUE,
+                     risk.table = TRUE,
+                     title = "Kaplan-Meier Curves by Sex",
+                     xlab = "Time (days)",
+                     ylab = "Survival Probability")
+km_fit2 <- survfit(Surv(time, had_event) ~ ph.ecog, data = base_model)
+km_plot2 <- ggsurvplot(km_fit2, 
+                     data = base_model,
+                     pval = TRUE,
+                     conf.int = TRUE,
+                     risk.table = TRUE,
+                     title = "Kaplan-Meier Curves by ph.ecog",
+                     xlab = "Time (days)",
+                     ylab = "Survival Probability")
+km_plot
+km_plot2
+```
+## Approche bayésienne
+
+En statistique bayésienne, un a priori représente nos connaissances ou nos croyances avant d'observer les données. Il s'agit d'une distribution de probabilité qui décrit la plausibilité des différentes valeurs que peuvent prendre les paramètres du modèle (dans notre cas ici, les coefficients de régression, qui représentent les log-rapports de risque).
+Incorporer des connaissances existantes: Si nous avons des informations préalables sur l'effet d'une variable (par exemple, des études précédentes suggèrent un certain ordre de grandeur), l'a priori permet de les intégrer dans l'analyse.
+Régularisation: Un a priori peut aider à stabiliser l'estimation des paramètres, surtout en présence de données limitées ou de multicolinéarité. Il "rétrécit" les estimations vers des valeurs plus plausibles, réduisant ainsi le risque de surajustement.
+Obtenir une distribution postérieure: L'objectif de l'analyse bayésienne est d'obtenir la distribution postérieure des paramètres, qui combine l'information de l'a priori et des données observées.
+
+```{r}
+base_model$sex <- as.factor(base_model$sex)
+base_model$inst <- as.factor(base_model$inst)
+mod1 <- stan_surv(
+  surv_obj~ age + sex + ph.ecog + (1|inst),
+  data    = base_model,
+  basehaz = "weibull",
+  prior = normal(autoscale = T),                     # Prior sur les covariables
+  prior_intercept = normal(-5.3,0.5, autoscale = T), # Prior pour l'interception (log du risque de base)
+  prior_aux = cauchy(0, 5, autoscale = T),
+  prior_covariance = decov(regularization = 2),      # Prior sur les effets aléatoires
+  chains  = 4,
+  seed    = 123,
+  iter    = 2000,
+  prior_PD =F)
+
+
+
+plot(mod1,plotfun ="basehaz")
+summary(mod1)
+baseline <- posterior_survfit(mod1, extrapolate = T, times=0,standardise = T)
+plot(baseline)
+```
+
+```{r}
+x <- round(as.data.frame(summary(mod1)),2)
+y <- posterior_interval(mod1, prob = .95)%>%as.data.frame()
+y[24,] <- c(NA,NA)
+
+tab_rec <- cbind(x[, c("mean","sd", "Rhat")],y[,1:2])
+
+
+tab_rec <- tab_rec%>%round(2)
+tab_rec
+
+```
+
+
+```{r}
+ps_check(mod1)
+```
+```{r}
+plot(mod1, "dens_overlay")
+```
+```{r fig.height=5, fig.width=8}
+plot(mod1,"trace")
+
+```
+
+```{r}
+# Visualisation des coefficients exponentiés
+exp(coef(mod1))
+
+# Intervalle de crédibilité à 95%
+posterior_interval(mod1, prob = 0.95)
+
+
+# Calcul LOO pour validation du modèle
+loo(mod1)
+
+
+```
+
+
+
