@@ -1,6 +1,6 @@
 # Analyse de survie bayésienne sur le cancer du poumon
 
-Projet réalisé en groupe dans le cadre du master Statistique Appliquée aux Vivants (Chaire Internationale en Physique Mathématique et Applications, Université d'Abomey-Calavi). Il compare une approche fréquentiste et une approche bayésienne du modèle de Cox à effet aléatoire sur des données de survie censurées.
+Projet réalisé en groupe. Il compare une approche fréquentiste et une approche bayésienne du modèle de Cox à effet aléatoire sur des données de survie censurées.
 
 ## Données
 
@@ -33,11 +33,6 @@ Dans les deux approches, le risque de décès est plus faible chez les femmes et
 
 ![Résidus de Schoenfeld](images/survie-schoenfeld.png)
 
-## Contenu du dépôt
-
-- `regression_survie.Rmd` : analyse complète et rapport.
-- `images/` : figures utilisées dans ce README.
-
 ## Reproduire l'analyse
 
-Les packages nécessaires sont `tidyverse`, `survival`, `survminer`, `coxme`, `rstanarm`, `gtsummary`, `knitr`, `kableExtra`, `skimr`, `gridExtra` et `corrplot`. Ouvrir le fichier `.Rmd` dans RStudio et le compiler avec `Knit`.
+Les packages nécessaires sont `tidyverse`, `survival`, `survminer`, `coxme`, `rstanarm`, `gtsummary`, `knitr`, `kableExtra`, `skimr`, `gridExtra` et `corrplot`
